@@ -1,0 +1,109 @@
+service: bogle-api-test-runner
+
+frameworkVersion: "3"
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  region: us-east-1
+  stage: ${opt:stage, 'prod'}
+  memorySize: 256
+  timeout: 60
+  architecture: x86_64
+
+  environment:
+    NODE_ENV: production
+    # Secrets ARN will be set via environment variable or CLI override
+    SECRETS_ARN: ${env:SECRETS_ARN, ''}
+    # Optional overrides
+    API_BASE: ${env:API_BASE, ''}
+    RECIPIENTS: ${env:RECIPIENTS, ''}
+
+  # IAM role statements
+  iam:
+    role:
+      statements:
+        # CloudWatch Logs permissions
+        - Effect: Allow
+          Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+          Resource: "*"
+
+        # Secrets Manager permissions
+        - Effect: Allow
+          Action:
+            - secretsmanager:GetSecretValue
+          Resource:
+            - "arn:aws:secretsmanager:us-east-1:${aws:accountId}:secret:bogle/prod/test-runner-*"
+
+        # SES permissions
+        - Effect: Allow
+          Action:
+            - ses:SendEmail
+            - ses:SendRawEmail
+          Resource: "*"
+
+plugins:
+  - serverless-esbuild
+
+custom:
+  esbuild:
+    bundle: true
+    minify: false
+    sourcemap: true
+    exclude: ["aws-sdk"]
+    target: "node20"
+    define:
+      "require.resolve": undefined
+    platform: "node"
+    concurrency: 10
+
+functions:
+  testRunner:
+    name: bogle-api-prod-testRunner
+    handler: src/handlers/testRunner.handler
+    description: "Integration test runner for Bogle API"
+    reservedConcurrency: 1 # Prevent concurrent test runs
+
+    # CloudWatch log group configuration
+    logRetentionInDays: 30
+
+    # Dead letter queue for failed invocations
+    deadLetter:
+      targetArn: !GetAtt TestRunnerDLQ.Arn
+
+    # Environment variables can be overridden during deployment
+    environment:
+      SECRETS_ARN: ${env:SECRETS_ARN, ''}
+
+resources:
+  Resources:
+    # Dead Letter Queue for failed test runs
+    TestRunnerDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: bogle-api-test-runner-dlq
+        MessageRetentionPeriod: 1209600 # 14 days
+        VisibilityTimeoutSeconds: 60
+
+    # CloudWatch Log Group
+    TestRunnerLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/lambda/bogle-api-prod-testRunner
+        RetentionInDays: 30
+
+  Outputs:
+    TestRunnerFunctionArn:
+      Description: "ARN of the test runner Lambda function"
+      Value: !GetAtt TestRunnerLambdaFunction.Arn
+      Export:
+        Name: ${self:service}-${self:provider.stage}-testRunner-arn
+
+    TestRunnerFunctionName:
+      Description: "Name of the test runner Lambda function"
+      Value: !Ref TestRunnerLambdaFunction
+      Export:
+        Name: ${self:service}-${self:provider.stage}-testRunner-name

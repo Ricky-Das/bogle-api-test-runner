@@ -1,0 +1,41 @@
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 20
+    commands:
+      - echo "Installing dependencies..."
+      - npm ci
+
+  pre_build:
+    commands:
+      - echo "Running pre-build checks..."
+      - node --version
+      - npm --version
+
+  build:
+    commands:
+      - echo "Running unit tests..."
+      - npm run test:ci
+      - echo "Build completed on `date`"
+
+  post_build:
+    commands:
+      - echo "Post-build phase completed on `date`"
+
+reports:
+  jest-report:
+    files:
+      - junit.xml
+    base-directory: reports
+    file-format: JUNITXML
+
+artifacts:
+  files:
+    - "**/*"
+  name: bogle-api-test-results
+
+cache:
+  paths:
+    - "node_modules/**/*"
